@@ -14,6 +14,9 @@ from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
 
+# pgvector's SQLAlchemy `Vector` type converts list[float] to and from the
+# vector text format itself; registering pgvector's asyncpg codec as well
+# makes the two conversions collide.
 engine = create_async_engine(settings.database_url, pool_pre_ping=True)
 
 # expire_on_commit=False: ORM objects stay readable after commit, which async

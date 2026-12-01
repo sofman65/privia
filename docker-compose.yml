@@ -1,6 +1,6 @@
 # Local stack for Privia.
 #   docker compose up -d db           # just Postgres (run the API with uvicorn yourself)
-#   docker compose up -d --build      # Postgres + the backend image
+#   docker compose up -d --build      # Postgres + API + ingestion worker
 # One Postgres instance holds app data and (from Milestone 1) vectors via pgvector.
 services:
   db:
@@ -22,7 +22,9 @@ services:
       retries: 20
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      target: api
     depends_on:
       db:
         condition: service_healthy
@@ -42,6 +44,22 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  worker:
+    build:
+      context: ./backend
+      target: worker
+    depends_on:
+      # The API container applies migrations on start.
+      backend:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://privia:privia@db:5432/privia
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-later}
+      ENV: development
+    # Docling peaks around 1.5 GB on large reports.
+    mem_limit: 3g
+    stop_grace_period: 2m  # let it finish the current document on shutdown
 
 volumes:
   pgdata:

@@ -1,8 +1,8 @@
 # Privia Backend
 
-The FastAPI backend for **Privia** — a privacy-first AI chat workspace for teams.
+The FastAPI backend for **Privia**: ask questions about financial reports and regulations, and get answers with citations.
 
-Async FastAPI on PostgreSQL + pgvector (one database for app data and vectors), JWT authentication, Alembic migrations, and a pluggable ChatEngine abstraction that separates the API layer from any inference backend.
+Async FastAPI on PostgreSQL + pgvector (one database for app data and vectors), JWT authentication, Alembic migrations, an ingestion worker that turns PDFs and EU legislation into cited, searchable chunks, and a pluggable ChatEngine abstraction that separates the API layer from any inference backend.
 
 ---
 
@@ -110,6 +110,19 @@ backend/
 | `PATCH` | `/api/conversations/{id}` | Bearer | Update conversation (e.g. title) |
 | `DELETE` | `/api/conversations/{id}` | Bearer | Delete conversation and messages |
 
+### Documents
+
+All scoped to the caller's organization (other organizations' documents return 404).
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/documents` | Bearer | Upload a PDF or EU-legislation XHTML (multipart `file`, optional `title`, `doc_type`, `company`, `period`, `source_url`). **202** queued, **200** if the same file already exists, 413/415 on size/type |
+| `GET` | `/api/documents` | Bearer | List documents with ingestion status |
+| `GET` | `/api/documents/{id}` | Bearer | Status, attempts, last error and stage, versions |
+| `GET` | `/api/documents/{id}/chunks` | Bearer | Inspect chunks (`limit`, `offset`) |
+| `POST` | `/api/documents/{id}/retry` | Bearer | Replay a failed document (409 if not failed) |
+| `DELETE` | `/api/documents/{id}` | Bearer | Delete document, file, parse and chunks |
+
 ### System
 
 | Method | Path | Auth | Description |
@@ -142,7 +155,69 @@ messages
 └── mode, sources JSONB, confidence          -- assistant metadata; citations survive reloads
 ```
 
-The `vector` extension is enabled by the baseline migration; document and chunk tables arrive in Milestone 1. Schema is owned by Alembic: the app never calls `create_all`.
+```
+documents                           one upload per organization, and its ingestion job
+├── organization_id, uploaded_by, title, doc_type, company, period, source_url
+├── filename, source_format ('pdf' | 'eurlex_xhtml'), size_bytes, content_hash
+│   UNIQUE (organization_id, content_hash)    -- same file = same document
+├── status ('pending' | 'processing' | 'ready' | 'failed'), attempts,
+│   next_attempt_at, locked_at, locked_by, last_error, error_stage
+└── page_count, chunk_count, parser_version, chunker_version, embedding_model
+
+document_files     document_id PK, data BYTEA          -- raw bytes, never loaded by listings
+document_parses    document_id, parser_version, content JSONB, seconds
+                   UNIQUE (document_id, parser_version) -- parse once per parser version
+
+chunks
+├── document_id, organization_id (denormalized tenant filter), ordinal, kind
+├── content, section_path, locator ('Article 19(1)–(3)', 'Risk management, p. 152')
+├── page_start, page_end (null for sources without pages)
+├── parser_version, chunker_version, embedding_model
+├── embedding vector(384)   HNSW, cosine
+└── tsv tsvector            generated from section_path + content, GIN
+```
+
+Schema is owned by Alembic: the app never calls `create_all`.
+
+---
+
+## Ingestion pipeline
+
+```
+upload ──► documents (pending) ──► worker claims (FOR UPDATE SKIP LOCKED, lease)
+                                      │
+                    ┌─────────────────┴──────────────────┐
+           EU legislation XHTML                     digital PDF
+           (markup: art_N, NNN.NNN, rct_N)          (Docling + PDF bookmarks)
+                    └─────────────────┬──────────────────┘
+                          ParsedDocument (stored as JSON, per parser version)
+                                      │
+                          chunk by structure  ──►  embed (fastembed, local)
+                                      │
+                    one transaction: replace chunks, mark ready
+```
+
+- **Routing by source.** Legislation is parsed from the official XHTML, where articles, paragraphs and recitals are marked up; PDFs go through Docling, with the heading hierarchy taken from the PDF's bookmarks. See [docs/decisions/0001-ingestion-parsing.md](../docs/decisions/0001-ingestion-parsing.md) for the measurements behind this.
+- **Parse once.** The parse is stored per parser version; retries and re-indexes reuse it.
+- **Chunking.** Articles split at numbered paragraphs (locator `Article 19(1)–(3)`); recitals grouped; report sections packed under their headings; every table its own chunk with its caption, split by rows (header repeated) only when larger than the embedding window.
+- **Embedding input** is `document title > heading path` followed by the passage, so chunks carry their context.
+- **Reliability.** Transient errors retry with exponential backoff (30 s, 2 min, 8 min; `INGESTION_MAX_ATTEMPTS`); permanent errors (corrupt or scanned PDF, not an act) fail at once. Failures keep `last_error` and `error_stage`; `POST /documents/{id}/retry` replays them. A worker that dies loses its lease after `INGESTION_LEASE_SECONDS` and another worker picks the document up. Every write checks the lease, and chunks are replaced in one transaction, so reprocessing never duplicates.
+
+Run a worker locally:
+
+```bash
+pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-worker.txt
+python -m app.worker
+```
+
+### Corpus
+
+[`corpus/manifest.json`](corpus/manifest.json) lists the public documents (PSD2 and DORA as XHTML, ING Group Annual Report 2025 as PDF) with source URLs and SHA-256 checksums. Files are downloaded, not committed:
+
+```bash
+python -m app.cli.corpus fetch                                   # download + verify
+python -m app.cli.corpus ingest --email you@example.com          # queue for your organization
+```
 
 ---
 
@@ -186,6 +261,13 @@ The default `StubChatEngine` returns a message explaining that no LLM pipeline i
 | `API_PORT` | `8000` | Uvicorn bind port |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | unset | Optional GitHub OAuth app credentials |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | unset | Optional Google OAuth client credentials |
+| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | fastembed model; must produce 384-dim vectors |
+| `MODEL_CACHE_DIR` | `.cache/models` | Where the embedding model is cached (`/app/models/fastembed` in images) |
+| `DOCLING_ARTIFACTS_PATH` | unset | Pre-downloaded Docling models (set in the worker image); unset downloads on first use |
+| `MAX_UPLOAD_MB` | `50` | Upload size limit |
+| `INGESTION_MAX_ATTEMPTS` | `3` | Attempts before a document is marked failed |
+| `INGESTION_LEASE_SECONDS` | `600` | How long a worker may hold a document before another may reclaim it |
+| `INGESTION_POLL_SECONDS` | `1.0` | Worker poll interval when the queue is empty |
 
 OAuth callback URLs are backend URLs:
 

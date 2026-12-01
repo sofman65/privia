@@ -1,0 +1,44 @@
+{
+  "description": "Public documents for the Privia case study. Files are downloaded by `python -m app.cli.corpus fetch` and verified against these checksums; they are not stored in the repository.",
+  "documents": [
+    {
+      "id": "psd2",
+      "title": "PSD2: Directive (EU) 2015/2366 on payment services in the internal market",
+      "doc_type": "regulation",
+      "company": null,
+      "period": "2015",
+      "source_url": "https://eur-lex.europa.eu/eli/dir/2015/2366/oj",
+      "fetch_url": "https://publications.europa.eu/resource/celex/32015L2366",
+      "accept": "application/xhtml+xml",
+      "filename": "psd2-32015L2366.xhtml",
+      "sha256": "9ca1d7e9a83b9165c453d0731dd9b1405ba3629676b9f60660dbd7c69b37d767",
+      "license": "© European Union, https://eur-lex.europa.eu (reuse authorised, Commission Decision 2011/833/EU)"
+    },
+    {
+      "id": "dora",
+      "title": "DORA: Regulation (EU) 2022/2554 on digital operational resilience for the financial sector",
+      "doc_type": "regulation",
+      "company": null,
+      "period": "2022",
+      "source_url": "https://eur-lex.europa.eu/eli/reg/2022/2554/oj",
+      "fetch_url": "https://publications.europa.eu/resource/celex/32022R2554",
+      "accept": "application/xhtml+xml",
+      "filename": "dora-32022R2554.xhtml",
+      "sha256": "cf50d8f023d23b2a56f535aaee0760eba7f1925ef08a9858c5c31d43d414f46b",
+      "license": "© European Union, https://eur-lex.europa.eu (reuse authorised, Commission Decision 2011/833/EU)"
+    },
+    {
+      "id": "ing-ar-2025",
+      "title": "ING Group Annual Report 2025",
+      "doc_type": "annual_report",
+      "company": "ING Groep N.V.",
+      "period": "FY2025",
+      "source_url": "https://www.ing.com/investors/financial-performance/annual-reports",
+      "fetch_url": "https://www.ing.com/binaries/content/assets/documents/annual-reports/2025-ing-groep-nv-annual-report.pdf",
+      "accept": "application/pdf",
+      "filename": "ing-groep-annual-report-2025.pdf",
+      "sha256": "a515adb27ab588ad3bef48da4afca1e9485a83869848a265e60ba954a0f5e4ea",
+      "license": "Published by ING Groep N.V.; used here for non-commercial research and evaluation"
+    }
+  ]
+}

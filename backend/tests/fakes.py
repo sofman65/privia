@@ -35,3 +35,43 @@ class CitingEngine(ChatEngine):
                 ],
             )
         )
+
+
+class FakeEmbedder:
+    """
+    Deterministic bag-of-words hashing embedder: no model download, and
+    texts sharing words get similar vectors (enough for sanity checks).
+    """
+
+    model_name = "fake-hash-384"
+    dim = 384
+
+    def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text)
+
+    def _embed(self, text: str) -> list[float]:
+        import hashlib
+        import math
+        import re
+
+        vec = [0.0] * self.dim
+        for word in re.findall(r"[a-z0-9]+", text.lower()):
+            vec[int(hashlib.md5(word.encode()).hexdigest(), 16) % self.dim] += 1.0
+        norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+        return [v / norm for v in vec]
+
+
+class FlakyEmbedder(FakeEmbedder):
+    """Fails the first ``failures`` calls with a transient error."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+
+    def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        if self.failures > 0:
+            self.failures -= 1
+            raise ConnectionError("embedding backend unavailable")
+        return super().embed_passages(texts)

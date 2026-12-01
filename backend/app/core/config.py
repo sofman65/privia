@@ -31,6 +31,21 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     google_client_secret: str | None = None
 
+    # --- Ingestion -------------------------------------------------------
+    # Local ONNX embedding model (fastembed). Its dimension must match
+    # app.models.document.EMBEDDING_DIM.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    model_cache_dir: str = ".cache/models"
+    # Pre-downloaded Docling layout/table models (set in the worker image).
+    # Unset: Docling downloads them on first use.
+    docling_artifacts_path: str | None = None
+    max_upload_mb: int = 50
+    ingestion_max_attempts: int = 3
+    # A worker that holds a document longer than this is presumed dead and
+    # the document becomes claimable again.
+    ingestion_lease_seconds: int = 600
+    ingestion_poll_seconds: float = 1.0
+
     @model_validator(mode="after")
     def _check_secret_key(self) -> "Settings":
         # Anyone who knows the signing key can mint a token for any user.

@@ -71,3 +71,34 @@ def signup_and_login(client: TestClient, prefix: str = "user") -> dict:
         "email": email,
         "user": body["user"],
     }
+
+
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+
+def fixture_bytes(name: str) -> bytes:
+    with open(os.path.join(FIXTURES, name), "rb") as f:
+        return f.read()
+
+
+def run_worker(client: TestClient, embedder, worker_id: str = "test-worker"):
+    """Claim and process one document on the app's event loop (shared DB pool)."""
+    from app.ingestion.pipeline import run_once
+
+    return client.portal.call(run_once, worker_id, embedder)
+
+
+def run_sql(client: TestClient, sql: str, params: dict | None = None) -> list:
+    """Execute SQL on the app's event loop; returns all rows (if any)."""
+    from sqlalchemy import text
+
+    from app.core.database import SessionLocal
+
+    async def _run():
+        async with SessionLocal() as db:
+            result = await db.execute(text(sql), params or {})
+            rows = result.all() if result.returns_rows else []
+            await db.commit()
+            return rows
+
+    return client.portal.call(_run)

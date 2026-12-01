@@ -1,0 +1,6 @@
+# Ingestion worker: everything the API needs, plus Docling for PDFs.
+# Docling pulls in PyTorch; install with the CPU wheel index so Linux builds
+# don't fetch CUDA builds:
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-worker.txt
+-r requirements.txt
+docling==2.155.0
