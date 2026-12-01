@@ -4,6 +4,9 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ASYNC_PG_SCHEME = "postgresql+asyncpg://"
+# Placeholder keys that ship in this repo; never valid in production.
+_KNOWN_DEV_SECRETS = {"dev-secret-change-later", "change-me-in-production"}
+_MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -27,6 +30,19 @@ class Settings(BaseSettings):
     github_client_secret: str | None = None
     google_client_id: str | None = None
     google_client_secret: str | None = None
+
+    @model_validator(mode="after")
+    def _check_secret_key(self) -> "Settings":
+        # Anyone who knows the signing key can mint a token for any user.
+        if self.env == "production":
+            if self.secret_key in _KNOWN_DEV_SECRETS or "secret_key" not in self.model_fields_set:
+                raise ValueError(
+                    "SECRET_KEY must be set to a private value when ENV=production "
+                    '(generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))")'
+                )
+            if len(self.secret_key) < _MIN_SECRET_LENGTH:
+                raise ValueError(f"SECRET_KEY must be at least {_MIN_SECRET_LENGTH} characters when ENV=production")
+        return self
 
     @model_validator(mode="after")
     def _check_database_url(self) -> "Settings":

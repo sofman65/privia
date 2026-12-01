@@ -178,7 +178,7 @@ The default `StubChatEngine` returns a message explaining that no LLM pipeline i
 | Variable | Default | Description |
 |---|---|---|
 | `ENV` | `development` | Runtime mode (`development` or `production`) |
-| `SECRET_KEY` | `dev-secret-change-later` | JWT signing secret. **Change in production.** |
+| `SECRET_KEY` | `dev-secret-change-later` | JWT signing secret. **Required in production** (≥ 32 chars, not a placeholder); the app refuses to start otherwise. |
 | `DATABASE_URL` | `postgresql+asyncpg://privia:privia@localhost:5433/privia` | Async SQLAlchemy URL |
 | `FRONTEND_URL` | `http://localhost:3000` | Frontend URL used after backend OAuth callback |
 | `ALLOWED_ORIGINS` | `http://localhost:3000` | CORS allowed origins (comma-separated) |
@@ -249,7 +249,7 @@ Standalone image:
 docker build -t privia-backend .
 
 docker run -p 8000:8000 \
-  -e SECRET_KEY=your-production-secret \
+  -e SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" \
   -e ALLOWED_ORIGINS=https://privia.app \
   -e DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/privia \
   privia-backend
