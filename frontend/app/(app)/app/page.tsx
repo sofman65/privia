@@ -13,6 +13,7 @@ import { useChatWS } from "@/hooks/useChatWS"
 import { useChatSSE } from "@/hooks/useChatSSE"
 
 import { getToken } from "@/lib/auth"
+import { getProfile } from "@/lib/api/auth"
 import {
   createConversation,
   deleteConversationApi,
@@ -84,7 +85,9 @@ export default function PriviaChatPage() {
 
     const bootstrap = async () => {
       const token = getToken()
-      if (!token) {
+      try {
+        await getProfile(token)
+      } catch {
         window.location.href = "/login"
         return
       }

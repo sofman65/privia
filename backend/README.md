@@ -84,9 +84,14 @@ backend/
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/auth/login` | Public | Login with email/password (form data) |
+| `POST` | `/api/auth/login` | Public | Login with email/password (form data), issue JWT cookie |
 | `POST` | `/api/auth/signup` | Public | Register a new account |
-| `GET` | `/api/auth/me` | Bearer | Return current user profile |
+| `GET` | `/api/auth/me` | Bearer or cookie | Return current user profile |
+| `POST` | `/api/auth/logout` | Cookie | Clear the auth cookie |
+| `GET` | `/api/auth/oauth/github/login` | Public | Start GitHub OAuth |
+| `GET` | `/api/auth/oauth/github/callback` | Public | Complete GitHub OAuth |
+| `GET` | `/api/auth/oauth/google/login` | Public | Start Google OAuth |
+| `GET` | `/api/auth/oauth/google/callback` | Public | Complete Google OAuth |
 
 ### Chat
 
@@ -172,9 +177,19 @@ The default `StubChatEngine` returns a message explaining that no LLM pipeline i
 | `ENV` | `development` | Runtime mode (`development` or `production`) |
 | `SECRET_KEY` | `dev-secret-change-later` | JWT signing secret. **Change in production.** |
 | `DATABASE_URL` | `sqlite:///./privia.db` | SQLAlchemy database URL |
+| `FRONTEND_URL` | `http://localhost:3000` | Frontend URL used after backend OAuth callback |
 | `ALLOWED_ORIGINS` | `http://localhost:3000` | CORS allowed origins (comma-separated) |
 | `API_HOST` | `0.0.0.0` | Uvicorn bind address |
 | `API_PORT` | `8000` | Uvicorn bind port |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | unset | Optional GitHub OAuth app credentials |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | unset | Optional Google OAuth client credentials |
+
+OAuth callback URLs are backend URLs:
+
+```text
+http://localhost:8000/api/auth/oauth/github/callback
+http://localhost:8000/api/auth/oauth/google/callback
+```
 
 Copy `.env.example` to `.env` and adjust for your deployment.
 

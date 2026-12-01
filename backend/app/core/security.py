@@ -3,13 +3,14 @@ import hashlib
 import secrets
 from typing import Optional
 
-from fastapi import HTTPException, status, Request
+from fastapi import HTTPException, status, Request, Response
 from jose import JWTError, jwt
 
 from app.core.config import settings
 
 ALGORITHM = "HS256"
 DEFAULT_EXP_MINUTES = 60 * 24  # 24h
+AUTH_COOKIE_NAME = "auth-token"
 
 
 def hash_password(password: str) -> str:
@@ -41,6 +42,22 @@ def create_access_token(
     return jwt.encode(to_encode, settings.secret_key, algorithm=ALGORITHM)
 
 
+def set_auth_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        AUTH_COOKIE_NAME,
+        token,
+        max_age=DEFAULT_EXP_MINUTES * 60,
+        httponly=True,
+        secure=settings.env == "production",
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_auth_cookie(response: Response) -> None:
+    response.delete_cookie(AUTH_COOKIE_NAME, path="/")
+
+
 def decode_jwt(token: str) -> dict:
     try:
         payload = jwt.decode(
@@ -63,7 +80,7 @@ def extract_token(request: Request) -> Optional[str]:
         return auth.replace("Bearer ", "").strip()
 
     #  Cookie (future-proof)
-    cookie = request.cookies.get("auth-token")
+    cookie = request.cookies.get(AUTH_COOKIE_NAME)
     if cookie:
         return cookie
 

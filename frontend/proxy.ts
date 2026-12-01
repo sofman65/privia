@@ -7,8 +7,7 @@ export function proxy(req: NextRequest) {
   // Public routes that don't require authentication
   const isAuthRoute =
     pathname.startsWith("/login") ||
-    pathname.startsWith("/signup") ||
-    pathname.startsWith("/auth/callback")
+    pathname.startsWith("/signup")
   const isMarketingRoute = pathname === "/"
   const isPublicAsset =
     pathname.startsWith("/_next") ||

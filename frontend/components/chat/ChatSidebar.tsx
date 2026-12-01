@@ -16,6 +16,7 @@ import type { Conversation, ChatSidebarProps } from "@/types/chat"
 import { Sidebar, SidebarBody } from "@/components/ui/sidebar"
 import { useUserProfile } from "@/hooks/useUserProfile"
 import { clearAuth } from "@/lib/auth"
+import { logout } from "@/lib/api/auth"
 
 const formatRelativeTime = (date: Date, nowMs: number) => {
   const diff = nowMs - new Date(date).getTime()
@@ -31,10 +32,12 @@ const formatRelativeTime = (date: Date, nowMs: number) => {
 }
 
 const defaultHandleLogout = () => {
-  clearAuth()
-  if (typeof window !== "undefined") {
-    window.location.href = "/login"
-  }
+  void logout().catch(() => undefined).finally(() => {
+    clearAuth()
+    if (typeof window !== "undefined") {
+      window.location.href = "/login"
+    }
+  })
 }
 
 export function ChatSidebar({

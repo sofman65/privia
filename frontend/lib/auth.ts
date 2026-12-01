@@ -12,7 +12,6 @@ export const getStoredUser = () => {
 export const storeAuth = (token: string, user?: unknown) => {
   if (typeof window === "undefined") return
   localStorage.setItem(TOKEN_KEY, token)
-  document.cookie = `${COOKIE_KEY}=${encodeURIComponent(token)}; path=/`
   if (user) {
     localStorage.setItem(USER_KEY, JSON.stringify(user))
   }

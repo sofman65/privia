@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     # Optional regex for origin matching (e.g. https://.*\.vercel\.app)
     allowed_origin_regex: str | None = None
     database_url: str = "sqlite:///./privia.db"
+    frontend_url: str = "http://localhost:3000"
+
+    github_client_id: str | None = None
+    github_client_secret: str | None = None
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
 
     @property
     def allowed_origins_list(self) -> list[str]:

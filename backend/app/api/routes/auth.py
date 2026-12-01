@@ -1,20 +1,119 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from datetime import datetime, timedelta
+from urllib.parse import urlencode
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import RedirectResponse
+from fastapi.security import OAuth2PasswordRequestForm
+from jose import jwt
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import get_db
 from app.core.security import (
+    ALGORITHM,
+    clear_auth_cookie,
     create_access_token,
     decode_jwt,
+    extract_token,
     hash_password,
+    set_auth_cookie,
     verify_password,
 )
 from app.models.user import User
-from app.schemas.auth import LoginResponse, OAuthExchangeRequest, SignupRequest, UserProfile
+from app.schemas.auth import LoginResponse, SignupRequest, UserProfile
 
 router = APIRouter(tags=["auth"])
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+OAUTH_STATE_COOKIE = "oauth-state"
+
+
+def _user_payload(user: User) -> dict:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+    }
+
+
+def _login_response(user: User, response: Response) -> LoginResponse:
+    token = create_access_token(user.id, user.email)
+    set_auth_cookie(response, token)
+    return LoginResponse(
+        access_token=token,
+        token_type="bearer",
+        user=_user_payload(user),
+    )
+
+
+def _oauth_config(provider: str) -> tuple[str, str]:
+    if provider == "github" and settings.github_client_id and settings.github_client_secret:
+        return settings.github_client_id, settings.github_client_secret
+    if provider == "google" and settings.google_client_id and settings.google_client_secret:
+        return settings.google_client_id, settings.google_client_secret
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"{provider} OAuth is not configured",
+    )
+
+
+def _redirect_uri(request: Request, provider: str) -> str:
+    return f"{str(request.base_url).rstrip('/')}/api/auth/oauth/{provider}/callback"
+
+
+def _create_oauth_state(provider: str) -> str:
+    payload = {
+        "purpose": "oauth",
+        "provider": provider,
+        "exp": datetime.utcnow() + timedelta(minutes=10),
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
+
+
+def _validate_oauth_state(provider: str, state: str | None, cookie_state: str | None) -> None:
+    if not state or not cookie_state or state != cookie_state:
+        raise HTTPException(status_code=400, detail="Invalid OAuth state")
+
+    payload = decode_jwt(state)
+    if payload.get("purpose") != "oauth" or payload.get("provider") != provider:
+        raise HTTPException(status_code=400, detail="Invalid OAuth state")
+
+
+def _get_or_create_oauth_user(
+    db: Session,
+    *,
+    provider: str,
+    provider_account_id: str,
+    email: str,
+    full_name: str | None = None,
+    avatar_url: str | None = None,
+) -> User:
+    user = db.query(User).filter(User.email == email).first()
+    if user:
+        if not user.provider:
+            user.provider = provider
+            user.provider_account_id = provider_account_id
+        if avatar_url:
+            user.avatar_url = avatar_url
+        if full_name and not user.full_name:
+            user.full_name = full_name
+        db.commit()
+        db.refresh(user)
+        return user
+
+    user = User(
+        email=email,
+        full_name=full_name,
+        password_hash="",
+        provider=provider,
+        provider_account_id=provider_account_id,
+        avatar_url=avatar_url,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
 
 
 @router.post(
@@ -23,6 +122,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
     summary="Login",
 )
 def login(
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
 ):
@@ -33,18 +133,7 @@ def login(
             detail="Invalid email or password",
         )
 
-    token = create_access_token(user.id, user.email)
-
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "full_name": user.full_name,
-            "role": user.role,
-        },
-    }
+    return _login_response(user, response)
 
 
 @router.post(
@@ -85,8 +174,13 @@ def signup(
     summary="Current user",
 )
 def get_current_user(
-    token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
+    request: Request,
+    db: Session = Depends(get_db),
 ):
+    token = extract_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
     payload = decode_jwt(token)
 
     user_id = payload.get("sub")
@@ -115,55 +209,161 @@ def get_current_user(
 
 @router.post(
     "/oauth",
-    response_model=LoginResponse,
-    summary="Exchange OAuth session for JWT",
+    status_code=status.HTTP_410_GONE,
+    summary="Deprecated OAuth token exchange",
 )
-def oauth_exchange(
-    payload: OAuthExchangeRequest,
+def oauth_exchange_deprecated():
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="OAuth is handled by FastAPI redirect/callback routes.",
+    )
+
+
+@router.get("/oauth/{provider}/login", summary="Start OAuth login")
+def oauth_login(provider: str, request: Request):
+    client_id, _ = _oauth_config(provider)
+    state = _create_oauth_state(provider)
+    redirect_uri = _redirect_uri(request, provider)
+
+    if provider == "github":
+        params = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": "read:user user:email",
+            "state": state,
+        }
+        url = f"https://github.com/login/oauth/authorize?{urlencode(params)}"
+    elif provider == "google":
+        params = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "prompt": "select_account",
+        }
+        url = f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
+    else:
+        raise HTTPException(status_code=404, detail="OAuth provider not supported")
+
+    response = RedirectResponse(url)
+    response.set_cookie(
+        OAUTH_STATE_COOKIE,
+        state,
+        max_age=600,
+        httponly=True,
+        secure=settings.env == "production",
+        samesite="lax",
+        path="/api/auth/oauth",
+    )
+    return response
+
+
+@router.get("/oauth/{provider}/callback", summary="Complete OAuth login")
+def oauth_callback(
+    provider: str,
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
     db: Session = Depends(get_db),
 ):
-    """
-    Called by the frontend after NextAuth completes an OAuth flow.
+    client_id, client_secret = _oauth_config(provider)
+    _validate_oauth_state(provider, state, request.cookies.get(OAUTH_STATE_COOKIE))
+    redirect_uri = _redirect_uri(request, provider)
 
-    - If a user with this email already exists, update provider info and return JWT.
-    - If not, create a new user (no password) and return JWT.
-    """
-    user = db.query(User).filter(User.email == payload.email).first()
+    if not code:
+        raise HTTPException(status_code=400, detail="Missing OAuth code")
 
-    if user:
-        # Link / update provider info on existing user
-        if not user.provider:
-            user.provider = payload.provider
-            user.provider_account_id = payload.provider_account_id
-        if payload.avatar_url:
-            user.avatar_url = payload.avatar_url
-        if payload.full_name and not user.full_name:
-            user.full_name = payload.full_name
-        db.commit()
-        db.refresh(user)
-    else:
-        # Auto-register OAuth user (no password)
-        user = User(
-            email=payload.email,
-            full_name=payload.full_name,
-            password_hash="",  # OAuth users have no local password
-            provider=payload.provider,
-            provider_account_id=payload.provider_account_id,
-            avatar_url=payload.avatar_url,
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
+    with httpx.Client(timeout=10) as client:
+        if provider == "github":
+            token_res = client.post(
+                "https://github.com/login/oauth/access_token",
+                data={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "code": code,
+                    "redirect_uri": redirect_uri,
+                },
+                headers={"Accept": "application/json"},
+            )
+            token_res.raise_for_status()
+            access_token = token_res.json().get("access_token")
+            if not access_token:
+                raise HTTPException(status_code=400, detail="OAuth token exchange failed")
+
+            headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+            profile = client.get("https://api.github.com/user", headers=headers)
+            profile.raise_for_status()
+            profile_data = profile.json()
+
+            email = profile_data.get("email")
+            if not email:
+                emails = client.get("https://api.github.com/user/emails", headers=headers)
+                emails.raise_for_status()
+                primary = next(
+                    (
+                        item
+                        for item in emails.json()
+                        if item.get("primary") and item.get("verified") and item.get("email")
+                    ),
+                    None,
+                )
+                email = primary.get("email") if primary else None
+
+            if not email:
+                raise HTTPException(status_code=400, detail="GitHub account has no verified email")
+
+            user = _get_or_create_oauth_user(
+                db,
+                provider="github",
+                provider_account_id=str(profile_data["id"]),
+                email=email,
+                full_name=profile_data.get("name") or profile_data.get("login"),
+                avatar_url=profile_data.get("avatar_url"),
+            )
+        elif provider == "google":
+            token_res = client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "code": code,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+            )
+            token_res.raise_for_status()
+            access_token = token_res.json().get("access_token")
+            if not access_token:
+                raise HTTPException(status_code=400, detail="OAuth token exchange failed")
+
+            profile = client.get(
+                "https://openidconnect.googleapis.com/v1/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            profile.raise_for_status()
+            profile_data = profile.json()
+            if not profile_data.get("email") or profile_data.get("email_verified") is False:
+                raise HTTPException(status_code=400, detail="Google account email is not verified")
+
+            user = _get_or_create_oauth_user(
+                db,
+                provider="google",
+                provider_account_id=str(profile_data["sub"]),
+                email=profile_data["email"],
+                full_name=profile_data.get("name"),
+                avatar_url=profile_data.get("picture"),
+            )
+        else:
+            raise HTTPException(status_code=404, detail="OAuth provider not supported")
 
     token = create_access_token(user.id, user.email)
+    redirect = RedirectResponse(f"{settings.frontend_url.rstrip('/')}/app")
+    set_auth_cookie(redirect, token)
+    redirect.delete_cookie(OAUTH_STATE_COOKIE, path="/api/auth/oauth")
+    return redirect
 
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "full_name": user.full_name,
-            "role": user.role,
-        },
-    }
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Logout")
+def logout(response: Response):
+    clear_auth_cookie(response)

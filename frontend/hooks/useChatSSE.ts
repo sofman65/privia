@@ -43,6 +43,7 @@ export function useChatSSE(handlers: Handlers) {
           headers,
           body: JSON.stringify(payload),
           signal: abortController.signal,
+          credentials: "include",
         })
 
         if (!response.ok) {

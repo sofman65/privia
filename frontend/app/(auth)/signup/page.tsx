@@ -2,13 +2,13 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import { signIn } from "next-auth/react"
 import { Input } from "@/components/ui/input"
 import { Logo } from "@/components/logo"
 import { Loader2 } from "lucide-react"
 import { IconBrandGithub, IconBrandGoogle } from "@tabler/icons-react"
 import Link from "next/link"
 import { signup } from "@/lib/api/auth"
+import { env } from "@/lib/env"
 import { cn } from "@/lib/utils"
 
 export default function SignupPage() {
@@ -37,7 +37,7 @@ export default function SignupPage() {
 
   const handleOAuth = (provider: "google" | "github") => {
     setOauthLoading(provider)
-    signIn(provider, { callbackUrl: "/auth/callback" })
+    window.location.href = `${env.apiUrl}/api/auth/oauth/${provider}/login`
   }
 
   const busy = isLoading || !!oauthLoading

@@ -24,9 +24,13 @@ export const signup = (email: string, password: string, fullName?: string) =>
     }),
   })
 
-export const getProfile = (token: string) =>
+export const getProfile = (token?: string | null) =>
   apiFetch<UserProfile>("/api/auth/me", {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+
+export const logout = () =>
+  apiFetch<void>("/api/auth/logout", {
+    method: "POST",
+    skipJson: true,
   })

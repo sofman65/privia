@@ -16,7 +16,7 @@ Built with the App Router, TypeScript, Tailwind CSS 4, and shadcn/ui. The goal i
 | Component library | shadcn/ui (New York variant) + Radix primitives |
 | State | React hooks, `useReducer` for chat |
 | Real-time | WebSocket + Server-Sent Events (dual transport) |
-| Auth | Cookie-based token with `proxy.ts` route guard |
+| Auth | FastAPI-owned auth cookie with `proxy.ts` UX route guard |
 | Theming | `next-themes` (dark-first, system-aware) |
 | Containerization | Multi-stage Docker (Node 20 Alpine, standalone output) |
 
@@ -111,7 +111,8 @@ frontend/
 | `/app/*` | Protected. Unauthenticated users redirect to `/login`. |
 | `/_next/*`, `/api/health`, favicons | Always pass through. |
 
-Auth is tracked via the `auth-token` cookie, set by `lib/auth.ts` after a successful login.
+Auth is tracked via the `auth-token` cookie, issued and cleared by the FastAPI backend.
+The frontend route guard only handles UX redirects; FastAPI remains the authorization authority.
 
 ---
 
@@ -152,6 +153,7 @@ Messages flow through a `useReducer`-based state machine (`chatReducer.ts`) that
 | `NEXT_PUBLIC_WS_URL` | `ws://localhost:8000` | Backend WebSocket base URL |
 
 These are baked at build time (Next.js `NEXT_PUBLIC_*` convention). Override via `.env.local` or Docker build args.
+OAuth provider secrets belong in `../backend/.env`, not the frontend.
 
 ---
 
@@ -214,7 +216,7 @@ The image uses a multi-stage build (deps → builder → runner) with standalone
 | **Server components by default** | Marketing pages and layouts are server-rendered. Client components are only used where interactivity is required (chat, auth forms, theme toggle). |
 | **Centralized types** | All component prop interfaces live in `types/chat.ts` and `types/auth.ts` rather than inline in components. |
 | **Dual streaming transport** | SSE works universally; WebSocket is available as a lower-latency alternative. The app can switch at runtime without UI changes. |
-| **Cookie-based auth guard** | `proxy.ts` runs at the edge before page rendering, so protected routes never flash unauthenticated content. |
+| **Backend-owned auth** | FastAPI issues and validates auth cookies/JWTs; `proxy.ts` only provides frontend redirect behavior. |
 | **oklch color tokens** | Perceptually uniform color space for consistent contrast across light and dark themes. |
 | **shadcn/ui (copy-paste model)** | Components live in the repo, not in `node_modules`. Full control over styling and behavior without library lock-in. |
 | **Standalone Docker output** | Produces a minimal production image (~120 MB) without the full `node_modules` tree. |
