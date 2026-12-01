@@ -1,7 +1,7 @@
 ![Privia Logo](frontend/public/brand-logo-white.png)
 
 
-A RAG-ready SaaS template for AI chat products. Built with FastAPI, Next.js, SQLite, and a pluggable inference layer.
+Document intelligence for FinTech: ask questions about financial reports and regulations (annual reports, PSD2, DORA) and get answers with citations. Built with FastAPI, Next.js and PostgreSQL + pgvector.
 
 
 
@@ -36,7 +36,7 @@ See `backend/README.md` and `frontend/README.md` for detailed architecture, API 
 |---|---|
 | Backend API | FastAPI 0.115, Python 3.12, SQLAlchemy 2.0, Alembic |
 | Frontend | Next.js 16, React 19, TypeScript 5, Tailwind CSS 4 |
-| Database | SQLite (FK-enforced, Alembic-managed) |
+| Database | PostgreSQL 17 + pgvector (Alembic-managed) |
 | Auth | JWT (PBKDF2 hashing, Bearer + cookie) |
 | Chat engine | Pluggable `ChatEngine` interface (stub by default) |
 | Real-time | SSE + WebSocket (dual transport) |
@@ -53,13 +53,18 @@ See `backend/README.md` and `frontend/README.md` for detailed architecture, API 
 - Python 3.12+
 - Node.js 20+
 - npm 9+
+- Docker (PostgreSQL + pgvector)
 
 ### 1. Backend
 
 ```bash
+# Start Postgres + pgvector (host port 5433)
+docker compose up -d db
+
 cd backend
 
 # Install dependencies
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Create environment config
@@ -238,7 +243,7 @@ docker run -p 3000:3000 privia-frontend
 |---|---|---|
 | `ENV` | `development` | `development` or `production` |
 | `SECRET_KEY` | `dev-secret-change-later` | JWT signing key |
-| `DATABASE_URL` | `sqlite:///./privia.db` | SQLAlchemy database URL |
+| `DATABASE_URL` | `postgresql+asyncpg://privia:privia@localhost:5433/privia` | Async SQLAlchemy URL |
 | `ALLOWED_ORIGINS` | `http://localhost:3000` | CORS origins |
 | `API_HOST` | `0.0.0.0` | Bind address |
 | `API_PORT` | `8000` | Bind port |

@@ -23,3 +23,4 @@ class UserProfile(BaseModel):
     email: EmailStr
     full_name: str | None = None
     role: str | None = None
+    organization_id: str | None = None

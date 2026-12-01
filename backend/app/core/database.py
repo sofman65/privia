@@ -1,18 +1,29 @@
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
+"""Async database engine and session factory (PostgreSQL + asyncpg).
+
+One Postgres instance holds both relational app data and, via pgvector,
+document embeddings. Schema is owned by Alembic — the app never calls
+``create_all``.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase
+
 from app.core.config import settings
 
-engine = create_engine(settings.database_url, future=True)
+engine = create_async_engine(settings.database_url, pool_pre_ping=True)
 
-# Enable FK cascade behavior in SQLite (required for ondelete to work)
-if engine.url.drivername.startswith("sqlite"):
-    @event.listens_for(engine, "connect")
-    def _set_sqlite_pragma(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+# expire_on_commit=False: ORM objects stay readable after commit, which async
+# code needs because attribute refresh would otherwise require an await.
+SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+def utcnow() -> datetime:
+    """Timezone-aware UTC now (``datetime.utcnow`` is deprecated and naive)."""
+    return datetime.now(timezone.utc)
 
 
 class Base(DeclarativeBase):

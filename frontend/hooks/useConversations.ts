@@ -1,6 +1,6 @@
 import { useReducer } from "react"
 import { chatReducer, initialChatState } from "./chatReducer"
-import { ChatState, Conversation } from "@/types/chat"
+import { ChatState, Conversation, Source } from "@/types/chat"
 
 export function useConversations() {
   const [state, dispatch] = useReducer(chatReducer, initialChatState)
@@ -28,7 +28,7 @@ export function useConversations() {
   const updateAssistantMessage = (conversationId: string, updater: any) =>
     dispatch({ type: "UPDATE_ASSISTANT_MESSAGE", conversationId, updater })
 
-  const setSources = (conversationId: string, sources: string[], mode?: string) =>
+  const setSources = (conversationId: string, sources: Source[], mode?: string) =>
     dispatch({ type: "SET_SOURCES", conversationId, sources, mode })
 
   const setMode = (conversationId: string, mode: string) =>

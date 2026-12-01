@@ -1,11 +1,26 @@
 import type { Dispatch, SetStateAction } from "react"
 
+/** A citation backing an answer. Mirrors backend `SourceOut`. */
+export interface Source {
+  document_id: string
+  title: string
+  chunk_id?: string | null
+  page?: number | null
+  section?: string | null
+  snippet?: string
+  score?: number | null
+  url?: string | null
+}
+
+export type MessageMode = "chat" | "rag" | "refusal" | "stub" | "error"
+
 export interface Message {
   role: "user" | "assistant" | "system"
   content: string
   timestamp: Date
-  sources?: string[]
-  mode?: "chat" | "rag" | "error"
+  sources?: Source[]
+  mode?: MessageMode
+  confidence?: number | null
 }
 
 export interface Conversation {
@@ -70,7 +85,7 @@ export interface ChatScrollButtonProps {
 }
 
 export interface ChatSourcesProps {
-  sources?: string[]
+  sources?: Source[]
 }
 
 export interface EmptyStateProps {
@@ -102,7 +117,7 @@ export type ChatAction =
   | { type: "ADD_USER_MESSAGE"; conversationId: string; content: string; timestamp: Date }
   | { type: "ADD_ASSISTANT_MESSAGE"; conversationId: string; content?: string; timestamp: Date }
   | { type: "UPDATE_ASSISTANT_MESSAGE"; conversationId: string; updater: (msg: Message) => Message }
-  | { type: "SET_SOURCES"; conversationId: string; sources: string[]; mode?: string }
+  | { type: "SET_SOURCES"; conversationId: string; sources: Source[]; mode?: string }
   | { type: "SET_MODE"; conversationId: string; mode: string }
   | { type: "UPDATE_TITLE"; conversationId: string; title: string }
   | { type: "NEW_CONVERSATION"; conversation: Conversation }

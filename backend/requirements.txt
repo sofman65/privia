@@ -18,8 +18,9 @@ python-dotenv==1.0.1
 # Auth
 python-jose[cryptography]==3.5.0
 
-# Database
-sqlalchemy==2.0.35
+# Database (PostgreSQL + pgvector, async)
+sqlalchemy[asyncio]==2.0.35
+asyncpg==0.32.0
 alembic==1.16.1
 
 # Validation

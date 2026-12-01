@@ -3,9 +3,10 @@
 import { useCallback, useRef, useState } from "react"
 import { chatUrls } from "@/lib/api/chat"
 import { getToken } from "@/lib/auth"
+import type { Source } from "@/types/chat"
 
 type Handlers = {
-  onSources: (sources: any[], mode?: string) => void
+  onSources: (sources: Source[], mode?: string) => void
   onToken: (content: string, mode?: string) => void
   onDone: (data?: any) => void
   onError: (msg: string) => void
@@ -86,7 +87,16 @@ export function useChatSSE(handlers: Handlers) {
             } else if (line.startsWith("data: ")) {
               const data = line.slice(6)
 
-              if (currentEvent === "sources") {
+              if (currentEvent === "token") {
+                // Tokens are JSON-encoded so newlines can't break SSE framing.
+                try {
+                  fullAnswer += JSON.parse(data).text ?? ""
+                  // Send the FULL accumulated answer for smooth rendering.
+                  handlersRef.current.onToken(fullAnswer, "rag")
+                } catch (e) {
+                  console.error("Failed to parse token:", e)
+                }
+              } else if (currentEvent === "sources") {
                 // Parse sources JSON
                 try {
                   const sources = JSON.parse(data)
@@ -112,14 +122,6 @@ export function useChatSSE(handlers: Handlers) {
                   handlersRef.current.onError(data)
                 }
                 setIsLoading(false)
-              } else {
-                // Regular token data (no event prefix means it's a token)
-                if (data && data !== "[DONE]") {
-                  fullAnswer += data
-                  // Send the FULL accumulated answer, not just the token
-                  // This ensures smooth rendering without jumps
-                  handlersRef.current.onToken(fullAnswer, "rag")
-                }
               }
             }
           }

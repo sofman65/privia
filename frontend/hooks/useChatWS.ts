@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { chatUrls, queryChat } from "@/lib/api/chat"
 import { getToken } from "@/lib/auth"
+import type { Source } from "@/types/chat"
 
 type Handlers = {
-  onSources: (sources: string[], mode?: string) => void
+  onSources: (sources: Source[], mode?: string) => void
   onToken: (content: string, mode?: string) => void
   onDone: (data?: any) => void
   onError: (msg: string) => void

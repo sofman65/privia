@@ -1,19 +1,24 @@
-from pydantic import BaseModel
 from datetime import datetime
-from typing import List, Optional
+
+from pydantic import BaseModel
+
+from app.schemas.source import SourceOut
 
 
 class MessageOut(BaseModel):
     role: str
     content: str
     timestamp: datetime
+    mode: str | None = None
+    sources: list[SourceOut] = []
+    confidence: float | None = None
 
 
 class ConversationOut(BaseModel):
     id: str
     title: str
     status: str = "empty"
-    messages: List[MessageOut]
+    messages: list[MessageOut]
     created_at: datetime
     updated_at: datetime
 
@@ -31,10 +36,10 @@ class ConversationListItem(BaseModel):
 class ConversationCreate(BaseModel):
     """Optional body when creating a new conversation."""
 
-    title: Optional[str] = None
+    title: str | None = None
 
 
 class ConversationUpdate(BaseModel):
     """Fields the client may PATCH on a conversation."""
 
-    title: Optional[str] = None
+    title: str | None = None

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Iterator
+from typing import AsyncIterator
 
 from app.engine.context import ChatContext
+from app.engine.events import EngineEvent, FinalEvent
 from app.engine.response import ChatResponse
 
 
@@ -13,34 +14,26 @@ class ChatEngine(ABC):
     """
     Boundary between the API layer and whatever generates answers.
 
-    Subclass this to plug in Ollama, OpenAI, a local transformer, or any
-    retrieval-augmented pipeline.  The API routes never import model-specific
-    code — they only depend on this interface.
+    Implementations must be **stateless per request**: one instance serves
+    all concurrent requests, so everything about a request lives in the
+    arguments and in the events the stream yields.
     """
 
     @abstractmethod
-    def answer(self, query: str, context: ChatContext) -> ChatResponse:
-        """Return a complete answer synchronously."""
-        ...
-
-    @abstractmethod
-    def stream(self, query: str, context: ChatContext) -> Iterator[str]:
+    def stream(self, query: str, context: ChatContext) -> AsyncIterator[EngineEvent]:
         """
-        Yield answer tokens one at a time for streaming endpoints.
+        Yield zero or more ``TokenEvent`` and then exactly one ``FinalEvent``.
 
-        After the iterator is exhausted the caller may request the full
-        ``ChatResponse`` via :meth:`last_response`.
+        Implement as an ``async def`` generator.
         """
         ...
 
-    def last_response(self) -> ChatResponse:
-        """
-        Return metadata for the most recent ``stream()`` call.
-
-        Implementations should build the ``ChatResponse`` as tokens are
-        yielded and cache it so this method can return it after the stream
-        completes.
-        """
-        raise NotImplementedError(
-            f"{type(self).__name__} does not support last_response()"
-        )
+    async def answer(self, query: str, context: ChatContext) -> ChatResponse:
+        """Run the stream to completion and return the final response."""
+        final: ChatResponse | None = None
+        async for event in self.stream(query, context):
+            if isinstance(event, FinalEvent):
+                final = event.response
+        if final is None:
+            raise RuntimeError(f"{type(self).__name__}.stream() ended without a FinalEvent")
+        return final

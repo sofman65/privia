@@ -1,11 +1,20 @@
 import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import settings
-from app.core.logging import setup_logging
-from app.core.database import engine, Base
 from app.api.router import api_router
+from app.core.config import settings
+from app.core.database import engine
+from app.core.logging import setup_logging
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Schema is managed by Alembic (`alembic upgrade head`), never create_all.
+    yield
+    await engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -14,8 +23,9 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Privia API",
-        version="0.1.0",
+        version="0.2.0",
         debug=settings.env == "development",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
@@ -29,16 +39,7 @@ def create_app() -> FastAPI:
 
     app.include_router(api_router)
 
-    @app.on_event("startup")
-    def _create_tables():
-        # Ensure tables exist for dev/test runs without requiring a manual migration step.
-        Base.metadata.create_all(bind=engine)
-
-    logger.info("🚀 Privia API started")
-    logger.info(
-        "ENV=%s HOST=%s PORT=%s", settings.env, settings.api_host, settings.api_port
-    )
-
+    logger.info("ENV=%s HOST=%s PORT=%s", settings.env, settings.api_host, settings.api_port)
     return app
 
 

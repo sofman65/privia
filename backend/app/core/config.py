@@ -16,7 +16,8 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:3000"
     # Optional regex for origin matching (e.g. https://.*\.vercel\.app)
     allowed_origin_regex: str | None = None
-    database_url: str = "sqlite:///./privia.db"
+    # Async SQLAlchemy URL. Local default matches docker-compose.yml (host port 5433).
+    database_url: str = "postgresql+asyncpg://privia:privia@localhost:5433/privia"
     frontend_url: str = "http://localhost:3000"
 
     github_client_id: str | None = None

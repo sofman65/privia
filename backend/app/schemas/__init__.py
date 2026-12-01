@@ -8,6 +8,7 @@ from app.schemas.conversation import (
     MessageOut,
 )
 from app.schemas.query import QueryRequest, QueryResponse
+from app.schemas.source import SourceOut
 
 __all__ = [
     "LoginResponse",
@@ -19,4 +20,5 @@ __all__ = [
     "MessageOut",
     "QueryRequest",
     "QueryResponse",
+    "SourceOut",
 ]

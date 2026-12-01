@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,8 +23,10 @@ class ChatContext:
     """
 
     user_id: str
-    conversation_id: Optional[str] = None
-    history: List[HistoryMessage] = field(default_factory=list)
-    model: Optional[str] = None  # reserved for model selection
+    organization_id: str
+    conversation_id: str | None = None
+    # Prior turns only; the current question is passed to the engine separately.
+    history: list[HistoryMessage] = field(default_factory=list)
+    model: str | None = None  # reserved for model selection
     temperature: float = 0.1
     top_k: int = 6

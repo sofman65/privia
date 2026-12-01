@@ -1,4 +1,5 @@
 import { getToken } from "@/lib/auth"
+import type { Source } from "@/types/chat"
 import { apiFetch } from "./client"
 
 // ---- Types matching backend ConversationOut ----
@@ -7,7 +8,14 @@ export interface ConversationApi {
   id: string
   title: string
   status: "empty" | "active"
-  messages: { role: string; content: string; timestamp: string }[]
+  messages: {
+    role: string
+    content: string
+    timestamp: string
+    mode?: string | null
+    sources?: Source[]
+    confidence?: number | null
+  }[]
   created_at: string
   updated_at: string
 }

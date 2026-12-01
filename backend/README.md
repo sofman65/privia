@@ -2,7 +2,7 @@
 
 The FastAPI backend for **Privia** — a privacy-first AI chat workspace for teams.
 
-Synchronous SQLite + SQLAlchemy, JWT authentication, Alembic migrations, and a pluggable ChatEngine abstraction that separates the API layer from any inference backend.
+Async FastAPI on PostgreSQL + pgvector (one database for app data and vectors), JWT authentication, Alembic migrations, and a pluggable ChatEngine abstraction that separates the API layer from any inference backend.
 
 ---
 
@@ -10,11 +10,11 @@ Synchronous SQLite + SQLAlchemy, JWT authentication, Alembic migrations, and a p
 
 | Layer | Technology |
 |---|---|
-| Framework | FastAPI 0.115 (sync) |
+| Framework | FastAPI 0.115 (async) |
 | Language | Python 3.12, type-annotated |
-| ORM | SQLAlchemy 2.0 (mapped columns) |
+| ORM | SQLAlchemy 2.0 async (asyncpg) |
 | Migrations | Alembic 1.16 |
-| Database | SQLite (FK enforcement via PRAGMA) |
+| Database | PostgreSQL 17 + pgvector |
 | Auth | JWT (python-jose), PBKDF2 password hashing |
 | Validation | Pydantic 2.12 + pydantic-settings |
 | API docs | Scalar (OpenAPI) |
@@ -122,29 +122,27 @@ backend/
 ## Database schema
 
 ```
+organizations                       tenant boundary
+├── id, name, created_at
+
 users
-├── id            VARCHAR  PK  (UUID)
-├── email         VARCHAR  UNIQUE, INDEXED
-├── full_name     VARCHAR  NULLABLE
-├── password_hash VARCHAR
-└── role          VARCHAR  DEFAULT 'member'
+├── id, email (unique), full_name, password_hash, role
+├── organization_id  FK → organizations.id   (personal org created at signup)
+└── provider, provider_account_id, avatar_url (OAuth)
 
 conversations
-├── id            VARCHAR  PK  (UUID)
-├── user_id       VARCHAR  FK → users.id
-├── title         VARCHAR
-├── created_at    DATETIME
-└── updated_at    DATETIME
+├── id, title, created_at, updated_at
+├── user_id   FK → users.id  ON DELETE CASCADE
+└── status    'empty' | 'active'
+    UNIQUE (user_id) WHERE status = 'empty'   -- at most one empty chat per user
 
 messages
-├── id              VARCHAR   PK  (UUID)
-├── conversation_id VARCHAR   FK → conversations.id  ON DELETE CASCADE
-├── role            VARCHAR   ('user' | 'assistant' | 'system')
-├── content         VARCHAR
-└── timestamp       DATETIME
+├── id, role, content, created_at
+├── conversation_id  FK → conversations.id  ON DELETE CASCADE
+└── mode, sources JSONB, confidence          -- assistant metadata; citations survive reloads
 ```
 
-Foreign keys are enforced at the SQLite level via `PRAGMA foreign_keys=ON`.
+The `vector` extension is enabled by the baseline migration; document and chunk tables arrive in Milestone 1. Schema is owned by Alembic: the app never calls `create_all`.
 
 ---
 
@@ -154,14 +152,19 @@ The API layer never calls a model directly. All inference goes through the `Chat
 
 ```python
 class ChatEngine(ABC):
-    def answer(self, query: str, context: ChatContext) -> ChatResponse: ...
-    def stream(self, query: str, context: ChatContext) -> Iterator[str]: ...
-    def last_response(self) -> ChatResponse: ...
+    async def stream(self, query, context) -> AsyncIterator[TokenEvent | FinalEvent]: ...
+    async def answer(self, query, context) -> ChatResponse:  # drains stream()
 ```
 
-**`ChatContext`** carries the user ID, conversation ID, recent history, and optional parameters (model, temperature, top_k).
+`stream()` yields `TokenEvent`s and then exactly one `FinalEvent` carrying the complete `ChatResponse`. The engine is a shared singleton, so it must be **stateless per request**: results travel in the event stream, never on `self` (an earlier `last_response()` design leaked sources between concurrent requests).
 
-**`ChatResponse`** carries the answer content, sources, mode, confidence, and model name.
+**`ChatContext`** carries user ID, organization ID (the retrieval tenant filter), conversation ID, prior turns (excluding the current question), and parameters (model, temperature, top_k).
+
+**`ChatResponse`** carries content, structured `Source` citations (`document_id`, `title`, `chunk_id`, `page`, `section`, `snippet`, `score`, `url`), mode (`chat` | `rag` | `refusal` | `stub`), confidence, and model.
+
+### Streaming wire format
+
+SSE (`POST /api/stream`): `event: token` `{"text": ...}` (JSON-encoded so newlines can't break framing) … then `event: sources` `[Source]` and `event: done` `{conversation_id, mode, confidence, sources}`, or `event: error`. WebSocket messages use the same names as `type`.
 
 The default `StubChatEngine` returns a message explaining that no LLM pipeline is connected. To plug in a real backend:
 
@@ -176,7 +179,7 @@ The default `StubChatEngine` returns a message explaining that no LLM pipeline i
 |---|---|---|
 | `ENV` | `development` | Runtime mode (`development` or `production`) |
 | `SECRET_KEY` | `dev-secret-change-later` | JWT signing secret. **Change in production.** |
-| `DATABASE_URL` | `sqlite:///./privia.db` | SQLAlchemy database URL |
+| `DATABASE_URL` | `postgresql+asyncpg://privia:privia@localhost:5433/privia` | Async SQLAlchemy URL |
 | `FRONTEND_URL` | `http://localhost:3000` | Frontend URL used after backend OAuth callback |
 | `ALLOWED_ORIGINS` | `http://localhost:3000` | CORS allowed origins (comma-separated) |
 | `API_HOST` | `0.0.0.0` | Uvicorn bind address |
@@ -200,12 +203,16 @@ Copy `.env.example` to `.env` and adjust for your deployment.
 ### Prerequisites
 
 - Python 3.12+
-- pip
+- Docker (for PostgreSQL + pgvector)
 
 ### Development
 
 ```bash
+# Start Postgres (from the repo root; host port 5433, also creates privia_test)
+docker compose up -d db
+
 # Install dependencies
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Copy environment config
@@ -226,6 +233,8 @@ The API is available at [http://localhost:8000](http://localhost:8000). Interact
 pytest -v
 ```
 
+Tests run against the `privia_test` database (override with `TEST_DATABASE_URL`); the schema is rebuilt from the Alembic migrations on every run. CI runs the same suite against a pgvector service container (`.github/workflows/backend.yml`).
+
 ### Docker
 
 ```bash
@@ -234,11 +243,11 @@ docker build -t privia-backend .
 docker run -p 8000:8000 \
   -e SECRET_KEY=your-production-secret \
   -e ALLOWED_ORIGINS=https://privia.app \
-  -v privia-data:/app/data \
+  -e DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/privia \
   privia-backend
 ```
 
-The container runs Alembic migrations on startup, then starts Uvicorn as a non-root user. SQLite data is stored in `/app/data/` (mount a volume for persistence).
+The container runs Alembic migrations on startup, then starts Uvicorn as a non-root user.
 
 ---
 
@@ -246,12 +255,15 @@ The container runs Alembic migrations on startup, then starts Uvicorn as a non-r
 
 | Decision | Rationale |
 |---|---|
-| **Sync SQLite** | SQLite does not benefit from async drivers. Sync SQLAlchemy avoids unnecessary complexity for a single-file database. |
+| **Postgres + pgvector, one database** | App data, full-text search and vectors in one transactional store: tenant filters, joins and hybrid search without syncing a separate vector DB. |
+| **Async end to end** | Model calls are slow I/O; a sync handler would block the event loop during generation. |
+| **Organizations from day one** | Every retrieval query will filter by `organization_id`; adding tenancy later means migrating every document row. |
 | **ChatEngine interface** | Decouples the API from any specific model/provider. Swap implementations without touching routes. |
-| **StubChatEngine as default** | Communicates system readiness, not a fake answer. Every field of `ChatResponse` is populated end-to-end. |
+| **StubChatEngine as default** | Communicates system readiness, not a fake answer. |
+| **Stateless engine, results in the stream** | One engine instance serves all requests; per-request state on `self` is a race. |
 | **PBKDF2 password hashing** | Standard library (`hashlib`), no external dependency. 100k iterations with random salt. |
 | **JWT in Authorization header** | Stateless auth. Token also read from `auth-token` cookie for WebSocket compatibility. |
-| **Alembic for migrations** | Even with SQLite, schema changes should be versioned and repeatable. |
+| **Alembic for migrations** | Versioned, repeatable schema; the test suite builds its schema from the migrations, so they are tested on every run. |
 | **Pydantic schemas separated from models** | SQLAlchemy models define storage; Pydantic schemas define the API contract. They evolve independently. |
 | **Route groups** | Auth, chat, conversations, health, and docs each get their own router module for isolation. |
 

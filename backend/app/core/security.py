@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 import hashlib
 import secrets
 from typing import Optional
@@ -7,6 +7,7 @@ from fastapi import HTTPException, status, Request, Response
 from jose import JWTError, jwt
 
 from app.core.config import settings
+from app.core.database import utcnow
 
 ALGORITHM = "HS256"
 DEFAULT_EXP_MINUTES = 60 * 24  # 24h
@@ -35,7 +36,7 @@ def verify_password(password: str, stored: str) -> bool:
 def create_access_token(
     user_id: str, email: str, expires_delta: Optional[timedelta] = None
 ) -> str:
-    expire = datetime.utcnow() + (
+    expire = utcnow() + (
         expires_delta if expires_delta else timedelta(minutes=DEFAULT_EXP_MINUTES)
     )
     to_encode = {"sub": user_id, "email": email, "exp": expire}

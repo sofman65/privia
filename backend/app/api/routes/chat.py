@@ -1,133 +1,31 @@
-"""Chat endpoints: REST, SSE streaming, and WebSocket."""
+"""Chat endpoints: REST, SSE streaming, and WebSocket.
 
-from datetime import datetime
+All three share ``app.services.chat`` for persistence and differ only in how
+engine events are framed on the wire.
+"""
+
+from __future__ import annotations
+
 import json
-from typing import Generator
+import logging
+from typing import AsyncIterator
 
-from fastapi import (
-    APIRouter,
-    Depends,
-    HTTPException,
-    WebSocket,
-    WebSocketDisconnect,
-    status,
-)
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import SessionLocal
-from app.core.deps import get_db, get_current_user
+from app.core.deps import get_current_user_record, get_db
 from app.core.security import decode_jwt
-from app.engine import get_engine, ChatContext, HistoryMessage
-from app.models.conversation import Conversation
-from app.models.message import Message
+from app.engine import ChatEngine, ChatResponse, FinalEvent, TokenEvent, get_engine
+from app.models.user import User
 from app.schemas.query import QueryRequest, QueryResponse
+from app.services.chat import Turn, finish_turn, response_payload, start_turn
 
+logger = logging.getLogger("app.chat")
 router = APIRouter(tags=["chat"])
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _extract_ws_token(websocket: WebSocket) -> str | None:
-    auth = websocket.headers.get("Authorization")
-    if auth and auth.startswith("Bearer "):
-        return auth.replace("Bearer ", "").strip()
-
-    cookie_token = websocket.cookies.get("auth-token")
-    if cookie_token:
-        return cookie_token
-
-    query_token = websocket.query_params.get("token")
-    if query_token:
-        return query_token
-
-    return None
-
-
-def _authenticate_ws_user(websocket: WebSocket) -> str | None:
-    token = _extract_ws_token(websocket)
-    if not token:
-        return None
-
-    try:
-        payload = decode_jwt(token)
-    except HTTPException:
-        return None
-
-    user_id = payload.get("sub")
-    return str(user_id) if user_id else None
-
-
-def _get_or_create_conversation(
-    db: Session, user_id: str, conversation_id: str | None, title: str | None = None
-) -> Conversation:
-    if conversation_id:
-        conv = db.get(Conversation, conversation_id)
-        if not conv or conv.user_id != user_id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Conversation not found",
-            )
-        return conv
-
-    # Reuse existing empty conversation (same idempotent rule as POST /conversations)
-    existing = (
-        db.query(Conversation)
-        .filter(Conversation.user_id == user_id, Conversation.status == "empty")
-        .first()
-    )
-    if existing:
-        return existing
-
-    conv = Conversation(user_id=user_id, title=title or "New conversation", status="empty")
-    db.add(conv)
-    db.commit()
-    db.refresh(conv)
-    return conv
-
-
-def _activate_conversation(conv: Conversation, db: Session) -> None:
-    """Promote from 'empty' → 'active' on first user message."""
-    if conv.status == "empty":
-        conv.status = "active"
-        db.flush()
-
-
-def _maybe_set_title_from_first_prompt(conv: Conversation, prompt: str) -> None:
-    """
-    Persist a conversation title from the first user prompt.
-
-    The frontend can still update title optimistically, but backend persistence
-    keeps titles correct after reload/hydration.
-    """
-    if conv.status != "empty":
-        return
-
-    current = (conv.title or "").strip()
-    if current and current != "New conversation":
-        return
-
-    text = (prompt or "").strip()
-    if not text:
-        return
-
-    conv.title = text[:40] + ("..." if len(text) > 40 else "")
-
-
-def _build_context(
-    user_id: str, conv: Conversation, limit: int = 20
-) -> ChatContext:
-    """Build a ChatContext from the persisted conversation history."""
-    recent = conv.messages[-limit:] if conv.messages else []
-    history = [HistoryMessage(role=m.role, content=m.content) for m in recent]
-    return ChatContext(
-        user_id=user_id,
-        conversation_id=conv.id,
-        history=history,
-    )
+GENERIC_ERROR = "The answer could not be generated. Please try again."
 
 
 # ---------------------------------------------------------------------------
@@ -136,41 +34,16 @@ def _build_context(
 
 
 @router.post("/query", response_model=QueryResponse, summary="Chat via REST")
-def query_chat(
+async def query_chat(
     payload: QueryRequest,
-    user_id: str = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user_record),
+    db: AsyncSession = Depends(get_db),
+    engine: ChatEngine = Depends(get_engine),
 ):
-    conv = _get_or_create_conversation(db, user_id, payload.conversation_id)
-
-    # Persist title from first prompt on backend
-    _maybe_set_title_from_first_prompt(conv, payload.question)
-
-    # Promote empty → active on first user message
-    _activate_conversation(conv, db)
-
-    # Persist user message
-    db.add(Message(conversation_id=conv.id, role="user", content=payload.question))
-    db.flush()
-
-    # Build context and call engine
-    ctx = _build_context(user_id, conv)
-    engine = get_engine()
-    response = engine.answer(payload.question, ctx)
-
-    # Persist assistant message
-    db.add(
-        Message(conversation_id=conv.id, role="assistant", content=response.content)
-    )
-    conv.updated_at = datetime.utcnow()
-    db.commit()
-
-    return QueryResponse(
-        answer=response.content,
-        mode=response.mode,
-        sources=response.sources,
-        conversation_id=conv.id,
-    )
+    turn = await start_turn(db, user, payload.conversation_id, payload.question)
+    response = await engine.answer(turn.question, turn.context)
+    await finish_turn(db, turn, response)
+    return QueryResponse(answer=response.content, **response_payload(turn, response))
 
 
 # ---------------------------------------------------------------------------
@@ -178,55 +51,61 @@ def query_chat(
 # ---------------------------------------------------------------------------
 
 
+def _sse(event: str, data: object) -> str:
+    # JSON-encode every payload: raw text containing "\n" would break SSE framing.
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+async def _run_engine(
+    engine: ChatEngine, turn: Turn
+) -> AsyncIterator[TokenEvent | ChatResponse]:
+    """Yield tokens, then the final response; raise if the engine never finishes."""
+    final: ChatResponse | None = None
+    async for event in engine.stream(turn.question, turn.context):
+        if isinstance(event, TokenEvent):
+            yield event
+        elif isinstance(event, FinalEvent):
+            final = event.response
+    if final is None:
+        raise RuntimeError("engine stream ended without a FinalEvent")
+    yield final
+
+
 @router.post("/stream", summary="Chat stream (SSE)")
-def stream_chat(
+async def stream_chat(
     payload: QueryRequest,
-    user_id: str = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user_record),
+    db: AsyncSession = Depends(get_db),
+    engine: ChatEngine = Depends(get_engine),
 ):
-    conv = _get_or_create_conversation(db, user_id, payload.conversation_id)
+    """
+    Events: ``token`` {text} … then ``sources`` [Source] and ``done`` {conversation_id,
+    mode, confidence, sources}; or ``error`` {error}.
+    """
+    turn = await start_turn(db, user, payload.conversation_id, payload.question)
 
-    # Persist title from first prompt on backend
-    _maybe_set_title_from_first_prompt(conv, payload.question)
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            async for item in _run_engine(engine, turn):
+                if isinstance(item, TokenEvent):
+                    yield _sse("token", {"text": item.text})
+                    continue
+                # The request-scoped session is closed once streaming starts,
+                # so the final write gets its own short-lived session.
+                async with SessionLocal() as stream_db:
+                    await finish_turn(stream_db, turn, item)
+                done = response_payload(turn, item)
+                yield _sse("sources", done["sources"])
+                yield _sse("done", done)
+        except Exception:
+            logger.exception("SSE turn failed (conversation=%s)", turn.conversation_id)
+            yield _sse("error", {"error": GENERIC_ERROR})
 
-    # Promote empty → active on first user message
-    _activate_conversation(conv, db)
-
-    # Persist user prompt
-    db.add(Message(conversation_id=conv.id, role="user", content=payload.question))
-    db.commit()
-
-    ctx = _build_context(user_id, conv)
-    engine = get_engine()
-
-    def event_stream() -> Generator[str, None, None]:
-        full = ""
-        for chunk in engine.stream(payload.question, ctx):
-            full += chunk
-            yield f"data: {chunk}\n\n"
-
-        # Persist assistant message after streaming completes
-        db.add(
-            Message(
-                conversation_id=conv.id,
-                role="assistant",
-                content=full.strip(),
-            )
-        )
-        conv.updated_at = datetime.utcnow()
-        db.commit()
-
-        # Emit metadata from the engine response
-        resp = engine.last_response()
-        done_payload = {
-            "conversation_id": conv.id,
-            "mode": resp.mode,
-            "sources": resp.sources,
-        }
-        yield "event: done\n"
-        yield f"data: {json.dumps(done_payload)}\n\n"
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -234,91 +113,80 @@ def stream_chat(
 # ---------------------------------------------------------------------------
 
 
-@router.websocket("/ws/chat")
-async def chat_ws(websocket: WebSocket):
-    """
-    WebSocket chat that streams tokens from the active ChatEngine.
-    Authentication is required via Bearer token or auth-token cookie.
-    """
-    user_id = _authenticate_ws_user(websocket)
+def _extract_ws_token(websocket: WebSocket) -> str | None:
+    auth = websocket.headers.get("Authorization")
+    if auth and auth.startswith("Bearer "):
+        return auth.removeprefix("Bearer ").strip()
+    return websocket.cookies.get("auth-token") or websocket.query_params.get("token")
+
+
+async def _authenticate_ws_user(websocket: WebSocket) -> User | None:
+    token = _extract_ws_token(websocket)
+    if not token:
+        return None
+    try:
+        user_id = decode_jwt(token).get("sub")
+    except HTTPException:
+        return None
     if not user_id:
+        return None
+    async with SessionLocal() as db:
+        return await db.get(User, str(user_id))
+
+
+def _parse_ws_message(raw: str) -> tuple[str | None, str | None]:
+    """Return ``(question, conversation_id)``; question None means "ignore"."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return raw, None
+    if isinstance(data, dict):
+        if data.get("type") == "stop":
+            return None, None
+        return str(data.get("question", "")), data.get("conversation_id")
+    return str(data), None
+
+
+@router.websocket("/ws/chat")
+async def chat_ws(websocket: WebSocket, engine: ChatEngine = Depends(get_engine)):
+    """
+    WebSocket chat. Messages out: ``token``, ``sources``, ``done``, ``error``.
+    Authentication via Bearer header, auth-token cookie, or ?token=.
+    """
+    user = await _authenticate_ws_user(websocket)
+    if user is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
     await websocket.accept()
-    engine = get_engine()
-    db = SessionLocal()
-
     try:
         while True:
-            message = await websocket.receive_text()
-            conversation_id: str | None = None
-
-            try:
-                data = json.loads(message)
-                if isinstance(data, dict) and data.get("type") == "stop":
-                    continue
-                if isinstance(data, dict):
-                    question = str(data.get("question", ""))
-                    conversation_id = data.get("conversation_id")
-                else:
-                    question = str(data)
-            except json.JSONDecodeError:
-                question = message
-
+            question, conversation_id = _parse_ws_message(await websocket.receive_text())
+            if question is None:
+                continue
             if not question.strip():
-                await websocket.send_json(
-                    {"type": "error", "content": "Question is required"}
-                )
+                await websocket.send_json({"type": "error", "content": "Question is required"})
                 continue
 
             try:
-                conv = _get_or_create_conversation(db, user_id, conversation_id)
-                _maybe_set_title_from_first_prompt(conv, question)
-                _activate_conversation(conv, db)
-
-                db.add(Message(conversation_id=conv.id, role="user", content=question))
-                db.commit()
-
-                ctx = _build_context(user_id, conv)
-                full = ""
-                for chunk in engine.stream(question, ctx):
-                    full += chunk
-                    await websocket.send_json(
-                        {
-                            "type": "token",
-                            "content": chunk,
-                            "mode": "stream",
-                        }
-                    )
-
-                resp = engine.last_response()
-                db.add(
-                    Message(
-                        conversation_id=conv.id,
-                        role="assistant",
-                        content=full.strip(),
-                    )
-                )
-                conv.updated_at = datetime.utcnow()
-                db.commit()
-
-                await websocket.send_json(
-                    {
-                        "type": "done",
-                        "conversation_id": conv.id,
-                        "sources": resp.sources,
-                        "mode": resp.mode,
-                    }
-                )
+                async with SessionLocal() as db:
+                    turn = await start_turn(db, user, conversation_id, question)
+                async for item in _run_engine(engine, turn):
+                    if isinstance(item, TokenEvent):
+                        await websocket.send_json({"type": "token", "content": item.text})
+                        continue
+                    async with SessionLocal() as db:
+                        await finish_turn(db, turn, item)
+                    done = response_payload(turn, item)
+                    await websocket.send_json({"type": "sources", "sources": done["sources"], "mode": done["mode"]})
+                    await websocket.send_json({"type": "done", **done})
             except HTTPException as exc:
-                db.rollback()
                 detail = exc.detail if isinstance(exc.detail, str) else "Request failed"
                 await websocket.send_json({"type": "error", "content": detail})
-            except Exception as exc:  # pragma: no cover
-                db.rollback()
-                await websocket.send_json({"type": "error", "content": str(exc)})
+            except WebSocketDisconnect:
+                raise
+            except Exception:
+                logger.exception("WS turn failed")
+                await websocket.send_json({"type": "error", "content": GENERIC_ERROR})
     except WebSocketDisconnect:
         pass
-    finally:
-        db.close()

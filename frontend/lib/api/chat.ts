@@ -1,5 +1,6 @@
 import { env } from "@/lib/env"
 import { getToken } from "@/lib/auth"
+import type { Source } from "@/types/chat"
 import { apiFetch } from "./client"
 
 export const chatUrls = {
@@ -15,7 +16,13 @@ export const queryChat = (question: string, conversationId?: string) => {
   const payload: { question: string; conversation_id?: string } = { question }
   if (conversationId) payload.conversation_id = conversationId
 
-  return apiFetch<{ answer: string; sources?: string[]; mode?: string; conversation_id?: string }>(
+  return apiFetch<{
+    answer: string
+    sources?: Source[]
+    mode?: string
+    confidence?: number
+    conversation_id?: string
+  }>(
     "/api/query",
     {
       method: "POST",

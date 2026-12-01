@@ -22,7 +22,7 @@ import {
   updateConversationTitle,
   type ConversationApi,
 } from "@/lib/api/conversations"
-import type { Conversation, Message } from "@/types/chat"
+import type { Conversation, Message, Source } from "@/types/chat"
 
 const toConversation = (apiConv: ConversationApi): Conversation => ({
   id: apiConv.id,
@@ -31,6 +31,9 @@ const toConversation = (apiConv: ConversationApi): Conversation => ({
     role: message.role as Message["role"],
     content: message.content,
     timestamp: new Date(message.timestamp),
+    mode: (message.mode ?? undefined) as Message["mode"],
+    sources: message.sources ?? [],
+    confidence: message.confidence,
   })),
   createdAt: new Date(apiConv.created_at),
   updatedAt: new Date(apiConv.updated_at),
@@ -155,7 +158,7 @@ export default function PriviaChatPage() {
   // --- Streaming handlers
   const handlers = useMemo(
     () => ({
-      onSources: (sources: string[], mode?: string) => {
+      onSources: (sources: Source[], mode?: string) => {
         setSources(currentConversationId, sources, mode)
       },
       onToken: (content: string, mode?: string) => {
@@ -171,7 +174,7 @@ export default function PriviaChatPage() {
       onDone: (data?: {
         conversation_id?: string
         mode?: string
-        sources?: string[]
+        sources?: Source[]
       }) => {
         const backendConversationId = data?.conversation_id
         const nextConversationId = backendConversationId ?? currentConversationId

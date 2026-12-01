@@ -1,14 +1,16 @@
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, Field
+
+from app.schemas.source import SourceOut
 
 
 class QueryRequest(BaseModel):
-    question: str
-    conversation_id: Optional[str] = None
+    question: str = Field(min_length=1, max_length=4000)
+    conversation_id: str | None = None
 
 
 class QueryResponse(BaseModel):
     answer: str
     mode: str
     conversation_id: str
-    sources: List[str] = []
+    sources: list[SourceOut] = []
+    confidence: float = 0.0

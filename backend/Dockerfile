@@ -31,16 +31,14 @@ COPY app/ app/
 RUN addgroup --system --gid 1000 appgroup && \
     adduser --system --uid 1000 --ingroup appgroup appuser
 
-# Writable directory for SQLite (when DATABASE_URL points here)
-RUN mkdir -p /app/data && chown appuser:appgroup /app/data
-
 USER appuser
 
 EXPOSE 8000
 
+# DATABASE_URL must be provided at runtime, e.g.
+#   postgresql+asyncpg://user:pass@host:5432/privia
 ENV PORT=8000 \
-    ENV=production \
-    DATABASE_URL=sqlite:////app/data/privia.db
+    ENV=production
 
 # Run migrations then start uvicorn
 CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]
