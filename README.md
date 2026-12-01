@@ -212,12 +212,20 @@ cd frontend && npm run lint
 
 ### Backend
 
+Postgres and the API together, from the repo root:
+
+```bash
+docker compose up -d --build
+```
+
+The image on its own needs a Postgres (with pgvector) and, in production, a real secret:
+
 ```bash
 cd backend
 docker build -t privia-backend .
 docker run -p 8000:8000 \
-  -e SECRET_KEY=your-secret \
-  -v privia-data:/app/data \
+  -e DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/privia \
+  -e SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" \
   privia-backend
 ```
 
@@ -232,6 +240,19 @@ docker build \
   -t privia-frontend .
 docker run -p 3000:3000 privia-frontend
 ```
+
+---
+
+## Deployment
+
+| Part | Where | Config |
+|---|---|---|
+| Frontend | Vercel | Project settings (`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` → the Render URL) |
+| Backend + Postgres | Render | [`render.yaml`](render.yaml) Blueprint |
+
+To set up the backend: Render dashboard → **New → Blueprint** → select this repository. Render creates the `privia-api` web service (built from `backend/Dockerfile`) and the `privia-db` Postgres database, generates `SECRET_KEY`, and wires `DATABASE_URL` from the database. It then asks once for the values not stored in the file: `FRONTEND_URL`, `ALLOWED_ORIGINS`, and optional `ALLOWED_ORIGIN_REGEX` and OAuth credentials.
+
+Each deploy runs `alembic upgrade head` before starting the API. In production the app refuses to start without a Postgres `DATABASE_URL` or with a weak `SECRET_KEY`; the reason is printed in the deploy log.
 
 ---
 
