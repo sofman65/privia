@@ -237,6 +237,14 @@ Tests run against the `privia_test` database (override with `TEST_DATABASE_URL`)
 
 ### Docker
 
+Whole backend stack (Postgres + API on http://localhost:8000), from the repo root:
+
+```bash
+docker compose up -d --build
+```
+
+Standalone image:
+
 ```bash
 docker build -t privia-backend .
 
@@ -248,6 +256,8 @@ docker run -p 8000:8000 \
 ```
 
 The container runs Alembic migrations on startup, then starts Uvicorn as a non-root user.
+
+`DATABASE_URL` is required when `ENV=production` (the image default); without it the app stops at startup with a clear error rather than falling back to localhost. `postgres://` and `postgresql://` URLs from hosting providers are converted to the asyncpg driver automatically (including `sslmode` → `ssl`), and SQLite URLs are rejected. The database needs the `vector` extension available (most managed Postgres offerings support pgvector).
 
 ---
 

@@ -1,5 +1,6 @@
-# Local infrastructure for Privia.
-#   docker compose up -d db
+# Local stack for Privia.
+#   docker compose up -d db           # just Postgres (run the API with uvicorn yourself)
+#   docker compose up -d --build      # Postgres + the backend image
 # One Postgres instance holds app data and (from Milestone 1) vectors via pgvector.
 services:
   db:
@@ -19,6 +20,28 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Inside the compose network Postgres is "db" on its container port 5432.
+      DATABASE_URL: postgresql+asyncpg://privia:privia@db:5432/privia
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-later}
+      # development so the auth cookie works over plain http://localhost;
+      # the image itself defaults to production.
+      ENV: development
+      ALLOWED_ORIGINS: http://localhost:3000
+      FRONTEND_URL: http://localhost:3000
+    ports:
+      - "${PRIVIA_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   pgdata:
